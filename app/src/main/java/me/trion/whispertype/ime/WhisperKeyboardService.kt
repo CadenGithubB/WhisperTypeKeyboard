@@ -15,6 +15,7 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
@@ -117,19 +118,32 @@ class WhisperKeyboardService : InputMethodService() {
 
     private fun applyNavBarInset(root: View) {
         val baseBottom = root.paddingBottom
+        // Lay out the first frame with the real bottom inset already applied.
+        // Otherwise the view is laid out without it and every key jumps up
+        // ~32 dp once the real inset arrives.
+        var applied = initialBottomInset()
+        root.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, NavBarInset.bottomPadding(baseBottom, applied))
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            val gestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures()).bottom
-            val bottomInset = NavBarInset.effectiveBottomInset(navigation, gestures)
-            v.setPadding(
-                v.paddingLeft,
-                v.paddingTop,
-                v.paddingRight,
-                NavBarInset.bottomPadding(baseBottom, bottomInset)
+            applied = NavBarInset.resolveBottomInset(
+                navigationBarInsetPx = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
+                systemGestureInsetPx = insets.getInsets(WindowInsetsCompat.Type.systemGestures()).bottom,
+                navigationBarVisible = insets.isVisible(WindowInsetsCompat.Type.navigationBars()),
+                previousInsetPx = applied,
             )
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, NavBarInset.bottomPadding(baseBottom, applied))
             insets
         }
         ViewCompat.requestApplyInsets(root)
+    }
+
+    /** The bottom inset Android already knows for this window (API 30+), before any dispatch. */
+    private fun initialBottomInset(): Int {
+        if (Build.VERSION.SDK_INT < 30) return 0
+        val insets = getSystemService(WindowManager::class.java)?.currentWindowMetrics?.windowInsets ?: return 0
+        return NavBarInset.effectiveBottomInset(
+            insets.getInsets(WindowInsets.Type.navigationBars()).bottom,
+            insets.getInsets(WindowInsets.Type.systemGestures()).bottom,
+        )
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
