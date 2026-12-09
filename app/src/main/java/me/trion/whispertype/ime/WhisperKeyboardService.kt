@@ -166,6 +166,13 @@ class WhisperKeyboardService : InputMethodService() {
         }
     }
 
+    /** The night flag [keyboardContext] would resolve to, without building a context. */
+    private fun wantsNight(): Boolean = when (prefs?.keyboardTheme) {
+        Prefs.THEME_LIGHT -> false
+        Prefs.THEME_DARK -> true
+        else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    }
+
     private fun isNight(context: Context): Boolean =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
@@ -177,7 +184,7 @@ class WhisperKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         // The theme setting or the system dark mode changed since the view was drawn.
-        if (builtNight != null && builtNight != isNight(keyboardContext())) {
+        if (builtNight != null && builtNight != wantsNight()) {
             setInputView(onCreateInputView())
         }
         super.onStartInputView(info, restarting)
@@ -234,25 +241,30 @@ class WhisperKeyboardService : InputMethodService() {
             PackageManager.PERMISSION_GRANTED
     }
 
+    /** Resolved once; every keypress vibrates. */
+    private val vibrator: Vibrator? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+    private val tapEffect: VibrationEffect? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE)
+        } else null
+    }
+
     private fun haptic() {
         if (prefs?.haptic != true) return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val manager = getSystemService(VibratorManager::class.java)
-                manager?.defaultVibrator?.vibrate(
-                    VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE)
-                )
+            val effect = tapEffect
+            if (effect != null) {
+                vibrator?.vibrate(effect)
             } else {
                 @Suppress("DEPRECATION")
-                val vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator?.vibrate(
-                        VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE)
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator?.vibrate(12)
-                }
+                vibrator?.vibrate(12)
             }
         } catch (_: Exception) {
         }
