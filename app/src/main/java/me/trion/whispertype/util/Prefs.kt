@@ -33,6 +33,11 @@ class Prefs(context: Context) {
         else -> 3_600_000L
     }
 
+    /** Swipe typing: slide across the letters to type a word. */
+    var swipeTyping: Boolean
+        get() = prefs.getBoolean(KEY_SWIPE_TYPING, true)
+        set(value) = prefs.edit().putBoolean(KEY_SWIPE_TYPING, value).apply()
+
     /** Show password-manager autofill chips (Android 11+ inline suggestions). */
     var autofillSuggestions: Boolean
         get() = prefs.getBoolean(KEY_AUTOFILL_SUGGESTIONS, true)
@@ -127,6 +132,7 @@ class Prefs(context: Context) {
         const val KEY_TRANSCRIPTION_LANGUAGE = "transcription_language"
         const val KEY_EMOJI_RECENTS = "emoji_recents"
         const val KEY_AUTOFILL_SUGGESTIONS = "autofill_suggestions"
+        const val KEY_SWIPE_TYPING = "swipe_typing"
         const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
         const val CLIPBOARD_OFF = "off"
         const val CLIPBOARD_HOUR = "1h"

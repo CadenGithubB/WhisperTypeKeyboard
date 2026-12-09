@@ -156,6 +156,10 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = prefs.incognito
             setOnCheckedChangeListener { _, checked -> prefs.incognito = checked }
         }
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_swipe_typing).apply {
+            isChecked = prefs.swipeTyping
+            setOnCheckedChangeListener { _, checked -> prefs.swipeTyping = checked }
+        }
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_autofill).apply {
             isChecked = prefs.autofillSuggestions
             // Inline suggestions need Android 11.

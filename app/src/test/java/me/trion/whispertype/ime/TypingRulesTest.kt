@@ -194,4 +194,18 @@ class TypingRulesTest {
         assertFalse(TypingRules.suggestionsAllowed(text or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
         assertTrue(TypingRules.suggestionsAllowed(android.text.InputType.TYPE_CLASS_PHONE))
     }
+
+    @Test
+    fun `a swiped word gets a space after words and punctuation`() {
+        assertTrue(TypingRules.needsSpaceBeforeWord('o'))
+        assertTrue(TypingRules.needsSpaceBeforeWord('.'))
+        assertTrue(TypingRules.needsSpaceBeforeWord(','))
+    }
+
+    @Test
+    fun `a swiped word gets no space after a space, line break, bracket or quote`() {
+        for (c in listOf(' ', '\n', '(', '"', '\'', '“', '@', '#', '/', '-')) {
+            assertFalse("after '$c'", TypingRules.needsSpaceBeforeWord(c))
+        }
+    }
 }

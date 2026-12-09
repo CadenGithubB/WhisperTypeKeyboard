@@ -25,6 +25,14 @@ object TypingRules {
     }
 
     /** False for password fields and fields that ask for no suggestions (codes, usernames, ...). */
+    /**
+     * Whether a swiped word typed after [previous] needs a space before it:
+     * not at the start of a line or after a space, nor right after an
+     * opening bracket or quote, or a character that joins words (@ # / - _).
+     */
+    fun needsSpaceBeforeWord(previous: Char): Boolean =
+        !previous.isWhitespace() && previous !in "([{\"'“‘@#/-_"
+
     fun suggestionsAllowed(inputType: Int): Boolean {
         if (isPasswordField(inputType)) return false
         val text = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT
