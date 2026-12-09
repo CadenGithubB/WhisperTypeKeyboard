@@ -13,7 +13,7 @@ android {
         targetSdk = 35
         // Keep these as plain literals so F-Droid checkupdates can parse them.
         versionCode = 16
-        versionName = "1.6.3"
+        versionName = "1.6.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         splits {
