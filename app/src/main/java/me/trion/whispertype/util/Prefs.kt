@@ -33,6 +33,11 @@ class Prefs(context: Context) {
         else -> 3_600_000L
     }
 
+    /** Leave offensive words out of suggestions and swipe (unless the user has typed them). */
+    var blockOffensive: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_OFFENSIVE, true)
+        set(value) = prefs.edit().putBoolean(KEY_BLOCK_OFFENSIVE, value).apply()
+
     /** Swipe typing: slide across the letters to type a word. */
     var swipeTyping: Boolean
         get() = prefs.getBoolean(KEY_SWIPE_TYPING, true)
@@ -133,6 +138,7 @@ class Prefs(context: Context) {
         const val KEY_EMOJI_RECENTS = "emoji_recents"
         const val KEY_AUTOFILL_SUGGESTIONS = "autofill_suggestions"
         const val KEY_SWIPE_TYPING = "swipe_typing"
+        const val KEY_BLOCK_OFFENSIVE = "block_offensive"
         const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
         const val CLIPBOARD_OFF = "off"
         const val CLIPBOARD_HOUR = "1h"

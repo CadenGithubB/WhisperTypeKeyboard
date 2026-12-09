@@ -30,15 +30,15 @@ import kotlin.math.sqrt
  */
 class SwipeDecoder(
     wordlist: List<String>,
-    /** Words never produced unless the user has typed them (crude words ranked high by web text). */
-    private val blocked: Set<String> = emptySet(),
+    /** Offensive words (lowercase): not produced unless the user has typed them, or the caller allows them. */
+    private val offensive: Set<String> = emptySet(),
     private val tuning: Tuning = Tuning(),
 ) {
 
     /** Scoring weights; the defaults were tuned on simulated sloppy swipes (see SwipeDecoderTest). */
     data class Tuning(
         /** Spread of the shape distance (paths scaled to a unit box). */
-        val shapeSigma: Double = 0.09,
+        val shapeSigma: Double = 0.12,
         /** Spread of the location distance, in key widths. */
         val locationSigma: Double = 0.2,
         /** Spread of the start / end point distance to the word's first / last key, in key widths. */
@@ -51,7 +51,10 @@ class SwipeDecoder(
          * not misalign the paths.
          */
         val dtw: Boolean = true,
-        val dtwBand: Int = 8,
+        val dtwBand: Int = 6,
+        /** Keys nearest the path's first / last point that may be the word's first / last letter. */
+        val startKeys: Int = 2,
+        val endKeys: Int = 2,
     )
 
     /** Reused DTW rows (decode runs on one thread at a time). */
@@ -70,7 +73,8 @@ class SwipeDecoder(
         fun has(letter: Int): Boolean = !centerX[letter].isNaN() && !centerY[letter].isNaN()
     }
 
-    private class Word(val text: String, val keys: ByteArray, val rank: Int)
+    /** [text] as the list spells it ("don't", "John"); [key] its lowercase form. */
+    private class Word(val text: String, val key: String, val keys: ByteArray, val rank: Int)
 
     private class Scored(val word: Word, val partial: Double)
 
@@ -97,9 +101,10 @@ class SwipeDecoder(
         val seen = HashSet<String>()
         val list = ArrayList<Word>()
         wordlist.forEachIndexed { rank, raw ->
-            val word = raw.trim().lowercase()
-            val keys = keysFor(word) ?: return@forEachIndexed
-            if (seen.add(word)) list.add(Word(word, keys, rank))
+            val word = raw.trim()
+            val key = word.lowercase()
+            val keys = keysFor(key) ?: return@forEachIndexed
+            if (seen.add(key)) list.add(Word(word, key, keys, rank))
         }
         words = list
         listed = seen
@@ -119,6 +124,7 @@ class SwipeDecoder(
         keys: KeyGeometry,
         learned: Map<String, Int> = emptyMap(),
         limit: Int = 3,
+        allowOffensive: Boolean = false,
     ): List<String> {
         if (count < 2 || limit <= 0) return emptyList()
         val keyWidth = keys.keyWidth
@@ -132,8 +138,8 @@ class SwipeDecoder(
         val userShapeY = userY.copyOf()
         normalize(userShapeX, userShapeY)
 
-        val starts = nearKeys(xs[0], ys[0], keys)
-        val ends = nearKeys(xs[count - 1], ys[count - 1], keys)
+        val starts = nearKeys(xs[0], ys[0], keys, tuning.startKeys)
+        val ends = nearKeys(xs[count - 1], ys[count - 1], keys, tuning.endKeys)
 
         val candidates = ArrayList<Word>()
         for (s in starts) for (e in ends) byEnds[s * 26 + e].forEach { candidates.add(words[it]) }
@@ -141,7 +147,7 @@ class SwipeDecoder(
         for ((text, times) in learned) {
             if (times < 2 || text in listed) continue
             val k = keysFor(text) ?: continue
-            if (k.first().toInt() in starts && k.last().toInt() in ends) candidates.add(Word(text, k, LEARNED_RANK))
+            if (k.first().toInt() in starts && k.last().toInt() in ends) candidates.add(Word(text, text, k, LEARNED_RANK))
         }
 
         val idealX = FloatArray(SAMPLES)
@@ -155,7 +161,7 @@ class SwipeDecoder(
         val scored = ArrayList<Scored>(candidates.size)
         for (word in candidates) {
             if (word.keys.size > MAX_WORD_KEYS) continue
-            if (word.text in blocked && (learned[word.text] ?: 0) == 0) continue
+            if (!allowOffensive && word.key in offensive && (learned[word.key] ?: 0) == 0) continue
             val n = keyPath(word, keys, pointsX, pointsY)
             if (n == 0) continue
             val idealLength = pathLength(pointsX, pointsY, n)
@@ -170,7 +176,7 @@ class SwipeDecoder(
                 dist(xs[0], ys[0], keys.centerX[first], keys.centerY[first]) +
                     dist(xs[count - 1], ys[count - 1], keys.centerX[last], keys.centerY[last])
                 ) / (2 * keyWidth)
-            val times = learned[word.text] ?: 0
+            val times = learned[word.key] ?: 0
             val prior = -ln(word.rank + RANK_OFFSET) + LEARNED_WEIGHT * ln(1.0 + times)
             val partial = 0.5 * sq(shape / tuning.shapeSigma) +
                 0.5 * sq(endMiss / tuning.endSigma) -
@@ -251,24 +257,21 @@ class SwipeDecoder(
     }
 
     /** The letters whose keys are nearest to ([x], [y]): the [NEAR_KEYS] closest. */
-    private fun nearKeys(x: Float, y: Float, keys: KeyGeometry): Set<Int> {
+    private fun nearKeys(x: Float, y: Float, keys: KeyGeometry, n: Int): Set<Int> {
         val order = (0 until 26).filter { keys.has(it) }
             .sortedBy { sq((keys.centerX[it] - x).toDouble()) + sq((keys.centerY[it] - y).toDouble()) }
-        return order.take(NEAR_KEYS).toSet()
+        return order.take(n).toSet()
     }
 
     companion object {
         /** Points each path is resampled to. */
-        const val SAMPLES = 64
+        const val SAMPLES = 48
 
         /** Longest word (in distinct consecutive keys) that is scored. */
         private const val MAX_WORD_KEYS = 24
 
         /** A path shorter than this many key widths is not a swipe. */
         private const val MIN_PATH_KEYS = 0.5f
-
-        /** Start / end keys considered for a path's first and last letters. */
-        private const val NEAR_KEYS = 3
 
         /** Ideal path length may differ by this many key widths plus a share of the path. */
         private const val LENGTH_SLACK_KEYS = 2.0f
@@ -281,16 +284,21 @@ class SwipeDecoder(
         /** Prior rank given to learned words that are not in the list. */
         private const val LEARNED_RANK = 3000
 
-        /** Letter indices (0 = a) of [word], repeated letters collapsed; null if it has a non a-z letter. */
+        /**
+         * Letter indices (0 = a) of [word], repeated letters collapsed and
+         * apostrophes skipped ("don't" is swiped d-o-n-t); null if it has a
+         * letter with no a-z key.
+         */
         internal fun keysFor(word: String): ByteArray? {
             if (word.isEmpty()) return null
             val out = ArrayList<Byte>(word.length)
             for (c in word) {
+                if (c == '\'' || c == '\u2019') continue
                 val base = baseLetter(c) ?: return null
                 val k = (base - 'a').toByte()
                 if (out.isEmpty() || out.last() != k) out.add(k)
             }
-            return out.toByteArray()
+            return if (out.isEmpty()) null else out.toByteArray()
         }
 
         private fun baseLetter(c: Char): Char? {

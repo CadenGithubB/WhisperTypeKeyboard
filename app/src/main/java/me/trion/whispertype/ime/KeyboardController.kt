@@ -78,7 +78,12 @@ class KeyboardController(
      * search and the first dictionary/emoji index build take 100+ ms on a phone.
      */
     private val suggestWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "WhisperType-Suggest").apply { isDaemon = true }
+        Thread({
+            // Suggestions and swipe words are waited on by the user: keep this
+            // thread off the slow cores the scheduler gives background work.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            r.run()
+        }, "WhisperType-Suggest").apply { isDaemon = true }
     }
     /** Bumped per request; results for an older request are dropped. */
     private var suggestionRequest = 0
@@ -170,6 +175,11 @@ class KeyboardController(
 
     private var swipe: SwipeState? = null
 
+    /** A finished swipe whose word is being decoded on [suggestWorker]. */
+    private class PendingSwipe(val result: java.util.concurrent.Future<List<String>>, val uppercase: Boolean)
+
+    private var pendingSwipe: PendingSwipe? = null
+
     /**
      * The word the last swipe typed, while it is still right before the cursor:
      * backspace deletes it whole, and a tapped letter starts a new word after
@@ -247,6 +257,8 @@ class KeyboardController(
     }
 
     fun onFinishInput() {
+        // The field is going away: a swipe still decoding is dropped, not typed elsewhere.
+        pendingSwipe = null
         if (isListening) cancelCurrentRecording()
         // Chips belong to the field that was just left.
         showAutofillChips(emptyList())
@@ -671,6 +683,7 @@ class KeyboardController(
 
     /** [uppercase]: the case already read for this press, so it is not read twice. */
     private fun onKey(key: KeyDef, uppercase: Boolean? = null) {
+        finishPendingSwipe()
         if (routeEmojiSearchKey(key)) return
         val ic = inputConnectionProvider() ?: return
         when (key.type) {
@@ -780,7 +793,8 @@ class KeyboardController(
     private fun commitTyped(text: String) {
         // Learn the word the punctuation ends before committing it; afterwards
         // the text before the cursor ends in the punctuation and no word is found.
-        if (text.any { !it.isLetter() }) learnCurrentWord()
+        // An apostrophe continues the word ("don't"), so it does not end one.
+        if (text.any { !it.isLetter() && it != '\'' && it != '\u2019' }) learnCurrentWord()
         inputConnectionProvider()?.commitText(text, 1)
         refreshSuggestions()
     }
@@ -895,13 +909,42 @@ class KeyboardController(
         if (s.view !== v || !s.active) return false
         s.add(event.rawX, event.rawY)
         swipeTrail.fadeOut()
+        val geometry = keyGeometry() ?: return true
+        val learned = unigramStore.snapshot()
+        val allowOffensive = !prefs.blockOffensive
+        if (suggestWorker.isShutdown) return true
+        // Decode off the main thread so a long word never stalls a frame; the
+        // word is typed when ready, or as soon as the next key needs it.
+        val task = java.util.concurrent.FutureTask {
+            try {
+                swipeDecoder().decode(s.xs, s.ys, s.count, geometry, learned, allowOffensive = allowOffensive)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+        val pending = PendingSwipe(task, s.uppercase)
+        pendingSwipe = pending
+        suggestWorker.execute {
+            task.run()
+            mainHandler.post { if (pendingSwipe === pending) finishPendingSwipe() }
+        }
+        return true
+    }
+
+    /**
+     * Types the pending swipe's word now, waiting briefly for the decode if
+     * needed: called before anything else edits the text, so the swiped word
+     * always lands before what follows it.
+     */
+    private fun finishPendingSwipe() {
+        val pending = pendingSwipe ?: return
+        pendingSwipe = null
         val words = try {
-            swipeDecoder().decode(s.xs, s.ys, s.count, keyGeometry() ?: return true, unigramStore.snapshot())
+            pending.result.get(SWIPE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
             emptyList()
         }
-        if (words.isNotEmpty()) commitSwipe(words, s.uppercase)
-        return true
+        if (words.isNotEmpty()) commitSwipe(words, pending.uppercase)
     }
 
     private fun swipeCancel(v: View) {
@@ -1168,6 +1211,7 @@ class KeyboardController(
     }
 
     private fun deleteOnce() {
+        finishPendingSwipe()
         if (isEmojiSearchActive()) {
             emojiSearchSession.backspace()
             showEmojiPanel()
@@ -1526,23 +1570,22 @@ class KeyboardController(
         emptyList()
     }
 
+    /** Lowercase words flagged offensive (from AOSP's word list). */
+    private val offensiveWords: Set<String> by lazy { readAssetLines("dictionary/en_offensive.txt").toSet() }
+
     @Synchronized
     private fun engine(): SuggestionEngine {
         suggestionEngine?.let { return it }
-        return SuggestionEngine(words()).also { suggestionEngine = it }
+        return SuggestionEngine(words(), offensiveWords).also { suggestionEngine = it }
     }
 
     @Synchronized
     private fun swipeDecoder(): SwipeDecoder {
         swipeDecoder?.let { return it }
-        val blocked = readAssetLines("dictionary/swipe_blocklist.txt").toSet()
-        return SwipeDecoder(words(), blocked).also { swipeDecoder = it }
+        return SwipeDecoder(words(), offensiveWords).also { swipeDecoder = it }
     }
 
-    private fun currentWord(before: String): String {
-        val i = before.indexOfLast { !it.isLetter() }
-        return if (i < 0) before else before.substring(i + 1)
-    }
+    private fun currentWord(before: String): String = TypingRules.currentWord(before)
 
     /**
      * Schedules a suggestion refresh after the current touch event, so a
@@ -1577,7 +1620,12 @@ class KeyboardController(
         if (suggestWorker.isShutdown) return
         suggestWorker.execute {
             val items = try {
-                val words = engine().suggest(currentWord(before), unigramStore.snapshot(), MAX_SUGGESTIONS)
+                val words = engine().suggest(
+                    currentWord(before),
+                    unigramStore.snapshot(),
+                    MAX_SUGGESTIONS,
+                    allowOffensive = !prefs.blockOffensive,
+                )
                 val emojis = emojiSuggestionEngine.suggest(before, 2)
                 SuggestionComposer.compose(words, emojis, MAX_SUGGESTIONS)
             } catch (_: Exception) {
@@ -1652,6 +1700,7 @@ class KeyboardController(
     }
 
     private fun applySuggestion(item: SuggestionItem) {
+        finishPendingSwipe()
         val ic = inputConnectionProvider() ?: return
         when (item) {
             is SuggestionItem.Word -> {
@@ -1936,6 +1985,9 @@ class KeyboardController(
     }
     private companion object {
         const val CURRENT_WORD_CONTEXT_LENGTH = 64
+
+        /** Longest the next key waits for a swipe still decoding (decodes take a few ms). */
+        const val SWIPE_WAIT_MS = 300L
 
         /** A touch that moves this many key widths from where it went down becomes a swipe. */
         const val SWIPE_START_KEYS = 0.5f

@@ -160,6 +160,10 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = prefs.swipeTyping
             setOnCheckedChangeListener { _, checked -> prefs.swipeTyping = checked }
         }
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_block_offensive).apply {
+            isChecked = prefs.blockOffensive
+            setOnCheckedChangeListener { _, checked -> prefs.blockOffensive = checked }
+        }
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_autofill).apply {
             isChecked = prefs.autofillSuggestions
             // Inline suggestions need Android 11.

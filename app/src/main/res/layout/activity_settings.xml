@@ -235,6 +235,14 @@
             android:textColor="@color/on_surface" />
 
         <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_block_offensive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingVertical="8dp"
+            android:text="@string/pref_block_offensive"
+            android:textColor="@color/on_surface" />
+
+        <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/switch_autofill"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
