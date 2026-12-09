@@ -6,6 +6,37 @@ Unlike dictation-only apps that just show a mic button, WhisperType is a complet
 input method: type with a real QWERTY keyboard, or tap the mic and dictate -
 all speech recognition runs on-device.
 
+## About this fork
+
+This is a fork of [Trion129/WhisperTypeKeyboard](https://github.com/Trion129/WhisperTypeKeyboard)
+with a redesigned keyboard and other improvements, tested on GrapheneOS. Each
+change has also been offered to the original project as a pull request.
+
+| Original | This fork (dark) | This fork (light) |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/original-dark.png" width="260" alt="The original keyboard: square keys, a green mic key beside the space bar and a blue enter key"> | <img src="docs/screenshots/fork-dark.png" width="260" alt="This fork's keyboard in dark mode: iOS-style rounded keys, with the globe and mic on their own row below"> | <img src="docs/screenshots/fork-light.png" width="260" alt="This fork's keyboard in light mode"> |
+
+Same text, same field; both keyboards are suggesting *tonight*.
+
+What's different:
+
+- **Look:** iOS-style keys and layout, the Inter font, a light/dark/system
+  theme setting, and a split layout on wide or unfolded screens
+- **Live dictation** with NVIDIA Nemotron: words appear as you speak
+- **Speed:** much faster key handling and smoother frames; crisper key
+  haptics with an adjustable strength
+- **Password managers:** autofill chips (e.g. Bitwarden) in the suggestion bar
+- **Privacy:** nothing is learned or suggested in password fields; clipboard
+  history expires (1 hour by default); "Clear learned words" and "Clear
+  clipboard history" buttons; backups exclude typing data
+- **Fixes:** speech model reloading, the keyboard jumping when it opens, and
+  double-space eating short words
+
+**Install:** download the APK for your phone from [Releases](https://github.com/CadenGithubB/WhisperTypeKeyboard/releases)
+(almost all phones: `arm64-v8a`), or add this repository's URL in
+[Obtainium](https://github.com/ImranR98/Obtainium) to get updates. It is signed
+with a different key from the original app, so uninstall the original first.
+
 ## Features
 
 | Feature | Details |
