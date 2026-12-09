@@ -8,9 +8,6 @@ import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
@@ -79,7 +76,9 @@ class WhisperKeyboardService : InputMethodService() {
         // Tap: next keyboard. Long-press: the full picker, like the system globe.
         button.setOnClickListener {
             haptic()
-            if (!switchToNextInputMethod(false)) showImePicker()
+            // InputMethodService.switchToNextInputMethod is API 28+; minSdk is 26.
+            val switched = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToNextInputMethod(false)
+            if (!switched) showImePicker()
         }
         button.setOnLongClickListener {
             haptic()
@@ -241,32 +240,12 @@ class WhisperKeyboardService : InputMethodService() {
             PackageManager.PERMISSION_GRANTED
     }
 
-    /** Resolved once; every keypress vibrates. */
-    private val vibrator: Vibrator? by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            getSystemService(VibratorManager::class.java)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(VIBRATOR_SERVICE) as? Vibrator
-        }
-    }
-    private val tapEffect: VibrationEffect? by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE)
-        } else null
-    }
+    /** Vibrators and effects are resolved once; every keypress vibrates. */
+    private val keyHaptics by lazy { KeyHaptics(this) }
 
     private fun haptic() {
-        if (prefs?.haptic != true) return
-        try {
-            val effect = tapEffect
-            if (effect != null) {
-                vibrator?.vibrate(effect)
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(12)
-            }
-        } catch (_: Exception) {
-        }
+        val p = prefs ?: return
+        if (!p.haptic) return
+        keyHaptics.play(p.hapticLevel)
     }
 }
