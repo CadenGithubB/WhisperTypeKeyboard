@@ -33,6 +33,11 @@ class Prefs(context: Context) {
         else -> 3_600_000L
     }
 
+    /** Show password-manager autofill chips (Android 11+ inline suggestions). */
+    var autofillSuggestions: Boolean
+        get() = prefs.getBoolean(KEY_AUTOFILL_SUGGESTIONS, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOFILL_SUGGESTIONS, value).apply()
+
     var autoSpace: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SPACE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SPACE, value).apply()
@@ -121,6 +126,7 @@ class Prefs(context: Context) {
         const val KEY_ACTIVE_MODEL_ID = "active_model_id"
         const val KEY_TRANSCRIPTION_LANGUAGE = "transcription_language"
         const val KEY_EMOJI_RECENTS = "emoji_recents"
+        const val KEY_AUTOFILL_SUGGESTIONS = "autofill_suggestions"
         const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
         const val CLIPBOARD_OFF = "off"
         const val CLIPBOARD_HOUR = "1h"

@@ -156,6 +156,12 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = prefs.incognito
             setOnCheckedChangeListener { _, checked -> prefs.incognito = checked }
         }
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_autofill).apply {
+            isChecked = prefs.autofillSuggestions
+            // Inline suggestions need Android 11.
+            isEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
+            setOnCheckedChangeListener { _, checked -> prefs.autofillSuggestions = checked }
+        }
         val clipboardValues = Prefs.CLIPBOARD_OPTIONS
         findViewById<Spinner>(R.id.clipboard_history).apply {
             adapter = ArrayAdapter(
