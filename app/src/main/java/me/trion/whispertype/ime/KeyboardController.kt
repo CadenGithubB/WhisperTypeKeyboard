@@ -177,6 +177,11 @@ class KeyboardController(
 
     fun onStartInput() {
         autoCapCancelled = false
+        // A field can turn into a password field in place (restartInput): never
+        // keep dictating into one.
+        if (isListening && TypingRules.isPasswordField(editorInfoProvider()?.inputType ?: 0)) {
+            cancelCurrentRecording()
+        }
         if (!isListening && !isTranscribing) {
             refreshReadyStatus()
         }
@@ -227,11 +232,42 @@ class KeyboardController(
         if (panel == Panel.CLIPBOARD) showClipboardPanel()
     }
 
+    /**
+     * Private: incognito, a field that opts out of personalized learning
+     * (e.g. a browser's private tab), or any password field.
+     */
+    /** Identity of the focused field: dictation results are only typed into the field they were spoken for. */
+    private fun currentFieldKey(): String? = editorInfoProvider()?.let {
+        "${it.packageName}|${it.fieldId}|${it.fieldName}|${it.inputType}"
+    }
+
+    /** The field a dictation was started in; null when none is running. */
+    private var dictationField: String? = null
+
+    /**
+     * True when the user has moved to another field (or app) since the
+     * dictation started: its text must not be typed there.
+     */
+    private fun dictationFieldChanged(): Boolean {
+        val target = dictationField ?: return false
+        if (currentFieldKey() == target) return false
+        setStatus(context.getString(R.string.status_dictation_dropped), warning = false, showStatus = true)
+        return true
+    }
+
     private fun isPrivate(): Boolean {
         if (prefs.incognito) return true
-        val flags = editorInfoProvider()?.imeOptions ?: 0
-        return flags and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        val info = editorInfoProvider() ?: return false
+        if (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return true
+        return TypingRules.isPasswordField(info.inputType)
     }
+
+    /** Suggestions are off in password fields and fields that ask for none. */
+    private fun suggestionsAllowed(): Boolean =
+        TypingRules.suggestionsAllowed(editorInfoProvider()?.inputType ?: 0)
+
+    /** Words are learned only outside private and no-suggestion fields. */
+    private fun mayLearn(): Boolean = !isPrivate() && suggestionsAllowed()
 
     private fun fieldVariation(): FieldVariation {
         val info = editorInfoProvider() ?: return FieldVariation.NORMAL
@@ -994,6 +1030,7 @@ class KeyboardController(
             return
         }
         isListening = true
+        dictationField = currentFieldKey()
         micButton.isSelected = true
         setStatus(context.getString(R.string.status_listening), warning = false, showStatus = true)
         performHaptic()
@@ -1052,6 +1089,7 @@ class KeyboardController(
             return
         }
         isListening = true
+        dictationField = currentFieldKey()
         micButton.isSelected = true
         setStatus(
             context.getString(if (loading) R.string.status_loading_voice_model else R.string.status_listening),
@@ -1068,6 +1106,12 @@ class KeyboardController(
 
     /** Shows the live phrase as composing text; a final phrase is committed. */
     private fun onLiveText(text: String, final: Boolean) {
+        if (dictationFieldChanged()) {
+            livePhraseStart = null
+            // Shown again when the live session finishes, instead of "Ready".
+            liveError = context.getString(R.string.status_dictation_dropped)
+            return
+        }
         val ic = inputConnectionProvider() ?: return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
@@ -1086,7 +1130,7 @@ class KeyboardController(
         if (final) {
             ic.commitText(out, 1)
             livePhraseStart = null
-            if (!isPrivate()) out.split(Regex("\\W+")).forEach { unigramStore.learn(it) }
+            if (mayLearn()) out.split(Regex("\\W+")).forEach { unigramStore.learn(it) }
         } else {
             ic.setComposingText(out, 1)
         }
@@ -1136,7 +1180,8 @@ class KeyboardController(
                 isTranscribing = false
                 when {
                     text.isNotEmpty() -> {
-                        commitDictation(text)
+                        // Dropped (field changed): keep the notice instead of "Ready".
+                        if (!commitDictation(text)) return@withContext
                         if (failure != null) {
                             setStatus(
                                 context.getString(R.string.status_partial_transcription, failure),
@@ -1175,10 +1220,15 @@ class KeyboardController(
         transcribeJob = null
     }
 
-    private fun commitDictation(text: String) {
-        val ic = inputConnectionProvider() ?: return
+    /** Types the transcript into the dictation's field; false when it was dropped. */
+    private fun commitDictation(text: String): Boolean {
+        if (dictationFieldChanged()) {
+            dictationField = null
+            return false
+        }
+        val ic = inputConnectionProvider() ?: return true
         var out = text.trim()
-        if (out.isEmpty()) return
+        if (out.isEmpty()) return true
 
         val textBefore = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         if (prefs.sentenceCaps) {
@@ -1192,10 +1242,11 @@ class KeyboardController(
             }
         }
         ic.commitText(out, 1)
-        if (!isPrivate()) {
+        if (mayLearn()) {
             out.split(Regex("\\W+")).forEach { unigramStore.learn(it) }
         }
         performHaptic()
+        return true
     }
 
     private fun setStatus(text: String, warning: Boolean, showStatus: Boolean) {
@@ -1242,6 +1293,12 @@ class KeyboardController(
 
     private fun refreshSuggestionsNow() {
         if (isListening || isTranscribing) return
+        if (!suggestionsAllowed()) {
+            // Never read or echo the text of a password / no-suggestions field.
+            suggestionRequest++
+            showSuggestions(emptyList())
+            return
+        }
         // Read the text on the main thread (InputConnection), compute in the background.
         val before = inputConnectionProvider()?.getTextBeforeCursor(CURRENT_WORD_CONTEXT_LENGTH, 0)?.toString().orEmpty()
         val request = ++suggestionRequest
@@ -1331,7 +1388,7 @@ class KeyboardController(
                 )
                 if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
                 ic.commitText(item.text, 1)
-                if (!isPrivate()) unigramStore.learn(item.text)
+                if (mayLearn()) unigramStore.learn(item.text)
             }
             is SuggestionItem.Emoji -> {
                 val replacement = item.candidate.replacement
@@ -1344,7 +1401,7 @@ class KeyboardController(
     }
 
     private fun learnCurrentWord() {
-        if (isPrivate()) return
+        if (!mayLearn()) return
         val before = inputConnectionProvider()?.getTextBeforeCursor(CURRENT_WORD_CONTEXT_LENGTH, 0)?.toString().orEmpty()
         val word = currentWord(before)
         if (word.length >= 2) unigramStore.learn(word)
@@ -1486,7 +1543,7 @@ class KeyboardController(
         header.addView(clear)
         column.addView(header)
 
-        val items = clipboardStore.snapshot()
+        val items = clipboardStore.snapshot(System.currentTimeMillis(), prefs.clipboardMaxAgeMs())
         if (items.isEmpty()) {
             val empty = TextView(context).apply {
                 text = context.getString(R.string.clipboard_empty)

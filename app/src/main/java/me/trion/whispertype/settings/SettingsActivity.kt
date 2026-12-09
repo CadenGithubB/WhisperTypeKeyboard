@@ -45,6 +45,17 @@ class SettingsActivity : AppCompatActivity() {
             if (uri != null) startImport(uri)
         }
 
+    private fun clipboardStore() =
+        me.trion.whispertype.ime.ClipboardStore(java.io.File(filesDir, "clipboard.json"))
+
+    private fun confirm(message: Int, action: () -> Unit) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> action() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
@@ -144,6 +155,41 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_incognito).apply {
             isChecked = prefs.incognito
             setOnCheckedChangeListener { _, checked -> prefs.incognito = checked }
+        }
+        val clipboardValues = Prefs.CLIPBOARD_OPTIONS
+        findViewById<Spinner>(R.id.clipboard_history).apply {
+            adapter = ArrayAdapter(
+                this@SettingsActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                resources.getStringArray(R.array.clipboard_history_options),
+            )
+            setSelection(clipboardValues.indexOf(prefs.clipboardHistory))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    val value = clipboardValues[position]
+                    if (value == prefs.clipboardHistory) return
+                    prefs.clipboardHistory = value
+                    // Turning history off also deletes what was kept.
+                    if (value == Prefs.CLIPBOARD_OFF) clipboardStore().clear()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            }
+        }
+        findViewById<Button>(R.id.btn_clear_learned).setOnClickListener {
+            confirm(R.string.confirm_clear_learned) {
+                me.trion.whispertype.ime.UnigramStore(java.io.File(filesDir, "unigrams.json")).apply {
+                    clear()
+                    flush()
+                }
+                Toast.makeText(this, R.string.cleared_learned, Toast.LENGTH_SHORT).show()
+            }
+        }
+        findViewById<Button>(R.id.btn_clear_clipboard).setOnClickListener {
+            confirm(R.string.confirm_clear_clipboard) {
+                clipboardStore().clear()
+                Toast.makeText(this, R.string.cleared_clipboard, Toast.LENGTH_SHORT).show()
+            }
         }
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_double_space).apply {
             isChecked = prefs.doubleSpacePeriod
