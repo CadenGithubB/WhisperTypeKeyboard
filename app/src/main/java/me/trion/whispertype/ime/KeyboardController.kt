@@ -370,7 +370,7 @@ class KeyboardController(
             else -> {
                 val popups = resolvedPopups(key, uppercase)
                 if (popups.isNotEmpty()) {
-                    bindKeyWithPopup(view, key, popups)
+                    bindKeyWithPopup(view, key)
                 } else {
                     bindPressKey(view, key)
                 }
@@ -684,13 +684,16 @@ class KeyboardController(
         }
     }
 
-    private fun bindKeyWithPopup(view: View, key: KeyDef, popups: List<String>) {
+    private fun bindKeyWithPopup(view: View, key: KeyDef) {
         var longPressed = false
         var highlighted = -1
+        // Capture the case before onKey() commits the base letter and consumes
+        // ShiftState.ONCE / auto-capitalize, so the popup keeps the right case.
+        var uppercaseAtPress = false
         val longPressRunnable = Runnable {
             longPressed = true
             performHaptic()
-            showPopupWindow(view, resolvedPopups(key))
+            showPopupWindow(view, resolvedPopups(key, uppercaseAtPress), replaceLastChar = true)
             highlighted = -1
         }
 
@@ -700,6 +703,7 @@ class KeyboardController(
                     activePopup?.dismiss()
                     longPressed = false
                     highlighted = -1
+                    uppercaseAtPress = shouldUppercase()
                     v.isPressed = true
                     performHaptic()
                     onKey(key)
@@ -718,7 +722,7 @@ class KeyboardController(
                     v.removeCallbacks(longPressRunnable)
                     v.isPressed = false
                     if (longPressed) {
-                        val current = resolvedPopups(key)
+                        val current = resolvedPopups(key, uppercaseAtPress)
                         val label = if (highlighted in current.indices) current[highlighted] else null
                         if (label != null) {
                             inputConnectionProvider()?.deleteSurroundingText(1, 0)
@@ -731,6 +735,7 @@ class KeyboardController(
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPressRunnable)
                     v.isPressed = false
+                    activePopup?.dismiss()
                     true
                 }
                 else -> true
@@ -754,7 +759,7 @@ class KeyboardController(
         return found
     }
 
-    private fun showPopupWindow(anchor: View, labels: List<String>): PopupWindow {
+    private fun showPopupWindow(anchor: View, labels: List<String>, replaceLastChar: Boolean = false): PopupWindow {
         activePopup?.dismiss()
         activePopup = null
 
@@ -844,6 +849,9 @@ class KeyboardController(
             val label = labels[i]
             child.setOnClickListener {
                 performHaptic()
+                // A key popup already committed its base letter on ACTION_DOWN, so
+                // replace it; emoji skin-tone popups have nothing to replace.
+                if (replaceLastChar) inputConnectionProvider()?.deleteSurroundingText(1, 0)
                 commitPopupText(label)
                 anchor.isPressed = false
                 popup.dismiss()
