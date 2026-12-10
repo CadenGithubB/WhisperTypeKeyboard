@@ -89,6 +89,16 @@ object TypingRules {
         return shouldAutoPeriod(textBeforeCursor.dropLast(1), variation)
     }
 
+    /**
+     * Whether the text ends in a lone lowercase "i" (only whitespace, or
+     * nothing, before it), which becomes "I" when a space is typed after it.
+     * Ordinary text fields only: not web addresses, email or passwords.
+     */
+    fun shouldCapitalizeLoneI(textBeforeCursor: String, variation: FieldVariation): Boolean {
+        if (variation != FieldVariation.NORMAL || !textBeforeCursor.endsWith("i")) return false
+        return textBeforeCursor.length == 1 || textBeforeCursor[textBeforeCursor.length - 2].isWhitespace()
+    }
+
     fun shouldSentenceCap(textBeforeCursor: String, variation: FieldVariation): Boolean {
         if (variation != FieldVariation.NORMAL) return false
         val trimmed = textBeforeCursor.trimEnd()

@@ -172,6 +172,7 @@ class WhisperKeyboardService : InputMethodService() {
             editorInfoProvider = { currentInputEditorInfo },
             performHaptic = { haptic() },
             requestMicPermission = { hasMicPermission() },
+            hideKeyboard = { requestHideSelf(0) },
             clipboardStore = clipboardStore,
         )
         return root

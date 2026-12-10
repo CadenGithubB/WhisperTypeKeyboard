@@ -54,6 +54,7 @@ class KeyboardController(
     private val editorInfoProvider: () -> EditorInfo?,
     private val performHaptic: () -> Unit,
     private val requestMicPermission: () -> Boolean,
+    private val hideKeyboard: () -> Unit,
     private val clipboardStore: ClipboardStore,
 ) {
     private val prefs = Prefs(context)
@@ -95,6 +96,7 @@ class KeyboardController(
 
     private val statusText: TextView = root.findViewById(R.id.status_text)
     private val settingsBtn: View = root.findViewById(R.id.btn_settings)
+    private val hideBtn: View = root.findViewById(R.id.btn_hide)
     private val clipboardBtn: View = root.findViewById(R.id.btn_clipboard)
     private val splitBtn: ImageView = root.findViewById(R.id.btn_split)
     private val incognitoGlyph: View = root.findViewById(R.id.incognito_glyph)
@@ -207,6 +209,10 @@ class KeyboardController(
     init {
         // Load the word list and build the swipe index off the main thread, before the first swipe.
         if (prefs.swipeTyping) suggestWorker.execute { runCatching { swipeDecoder() } }
+        hideBtn.setOnClickListener {
+            performHaptic()
+            hideKeyboard()
+        }
         settingsBtn.setOnClickListener {
             val intent = Intent(context, SettingsActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -814,7 +820,15 @@ class KeyboardController(
             lastSpaceAt = 0L
         } else {
             learnCurrentWord()
-            ic.commitText(" ", 1)
+            if (TypingRules.shouldCapitalizeLoneI(before, fieldVariation())) {
+                // "i" on its own is the pronoun: "i " becomes "I ".
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText("I ", 1)
+                ic.endBatchEdit()
+            } else {
+                ic.commitText(" ", 1)
+            }
             lastSpaceAt = now
         }
         refreshSuggestions()
