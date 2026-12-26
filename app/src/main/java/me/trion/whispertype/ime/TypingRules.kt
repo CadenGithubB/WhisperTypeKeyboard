@@ -25,29 +25,6 @@ object TypingRules {
     }
 
     /** False for password fields and fields that ask for no suggestions (codes, usernames, ...). */
-    /**
-     * Whether a swiped word typed after [previous] needs a space before it:
-     * not at the start of a line or after a space, nor right after an
-     * opening bracket or quote, or a character that joins words (@ # / - _).
-     */
-    fun needsSpaceBeforeWord(previous: Char): Boolean =
-        !previous.isWhitespace() && previous !in "([{\"'“‘@#/-_"
-
-    /**
-     * The word being typed at the end of [before]: letters, plus apostrophes
-     * inside it ("don'", "don't"), without leading quotes.
-     */
-    fun currentWord(before: String): String {
-        var start = before.length
-        while (start > 0) {
-            val c = before[start - 1]
-            if (c.isLetter() || c == '\'' || c == '\u2019') start-- else break
-        }
-        var word = before.substring(start)
-        while (word.isNotEmpty() && (word[0] == '\'' || word[0] == '\u2019')) word = word.substring(1)
-        return word
-    }
-
     fun suggestionsAllowed(inputType: Int): Boolean {
         if (isPasswordField(inputType)) return false
         val text = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT
@@ -78,6 +55,56 @@ object TypingRules {
         return last.isLetterOrDigit()
     }
 
+    fun isApostrophe(c: Char): Boolean = c == '\'' || c == '\u2019'
+
+    /**
+     * The word being typed at the end of [before]: letters, plus apostrophes
+     * inside it ("don'", "don't"), without leading quotes.
+     */
+    fun currentWord(before: String): String {
+        var start = before.length
+        while (start > 0) {
+            val c = before[start - 1]
+            if (c.isLetter() || isApostrophe(c)) start-- else break
+        }
+        var word = before.substring(start)
+        while (word.isNotEmpty() && isApostrophe(word[0])) word = word.substring(1)
+        return word
+    }
+
+    /**
+     * The word a space or punctuation ends, for learning: [currentWord] without
+     * a trailing apostrophe ("dogs'" gives "dogs"). Never the part of a
+     * contraction before its apostrophe.
+     */
+    fun wordToLearn(before: String): String =
+        currentWord(before).trimEnd { isApostrophe(it) }
+
+    /**
+     * Whether the text ends in a lone lowercase "i" (only whitespace, or
+     * nothing, before it), which becomes "I" when a space is typed after it.
+     * Ordinary text fields only: not web addresses, email or passwords.
+     * Only while auto capitalization is on: with it off the user decides
+     * casing, and "i" is a word of its own in Catalan and Italian.
+     */
+    fun shouldCapitalizeLoneI(
+        textBeforeCursor: String,
+        variation: FieldVariation,
+        autoCaps: Boolean,
+    ): Boolean {
+        if (!autoCaps) return false
+        if (variation != FieldVariation.NORMAL || !textBeforeCursor.endsWith("i")) return false
+        return textBeforeCursor.length == 1 || textBeforeCursor[textBeforeCursor.length - 2].isWhitespace()
+    }
+
+    /**
+     * Whether a swiped word typed after [previous] needs a space before it:
+     * not at the start of a line or after a space, nor right after an
+     * opening bracket or quote, or a character that joins words (@ # / - _).
+     */
+    fun needsSpaceBeforeWord(previous: Char): Boolean =
+        !previous.isWhitespace() && previous !in "([{\"'“‘@#/-_"
+
     /**
      * A second space should become ". " only right after the first one: the
      * text must end in exactly one space preceded by a letter or digit.
@@ -87,16 +114,6 @@ object TypingRules {
     fun shouldDoubleSpacePeriod(textBeforeCursor: String, variation: FieldVariation): Boolean {
         if (!textBeforeCursor.endsWith(' ') || textBeforeCursor.endsWith("  ")) return false
         return shouldAutoPeriod(textBeforeCursor.dropLast(1), variation)
-    }
-
-    /**
-     * Whether the text ends in a lone lowercase "i" (only whitespace, or
-     * nothing, before it), which becomes "I" when a space is typed after it.
-     * Ordinary text fields only: not web addresses, email or passwords.
-     */
-    fun shouldCapitalizeLoneI(textBeforeCursor: String, variation: FieldVariation): Boolean {
-        if (variation != FieldVariation.NORMAL || !textBeforeCursor.endsWith("i")) return false
-        return textBeforeCursor.length == 1 || textBeforeCursor[textBeforeCursor.length - 2].isWhitespace()
     }
 
     fun shouldSentenceCap(textBeforeCursor: String, variation: FieldVariation): Boolean {

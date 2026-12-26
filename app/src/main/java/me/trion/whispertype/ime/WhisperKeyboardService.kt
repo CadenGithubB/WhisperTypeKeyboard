@@ -287,7 +287,10 @@ class WhisperKeyboardService : InputMethodService() {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         // A cursor the user moved: the labels follow once the text there is read.
-        if (editorText.onSelectionChanged(newSelStart, newSelEnd)) controller?.onSelectionChanged()
+        controller?.onSelectionChanged(
+            newSelStart, newSelEnd,
+            refreshLabels = editorText.onSelectionChanged(newSelStart, newSelEnd),
+        )
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {

@@ -26,8 +26,8 @@ What's different:
 - **Speed:** much faster key handling and smoother frames; crisper key
   haptics with an adjustable strength
 - **Password managers:** autofill chips (e.g. Bitwarden) in the suggestion bar
-- **Privacy:** nothing is learned or suggested in password fields; clipboard
-  history expires (1 hour by default); "Clear learned words" and "Clear
+- **Privacy:** nothing is learned or suggested in password fields; you choose
+  how long clipboard history is kept; "Clear learned words" and "Clear
   clipboard history" buttons; backups exclude typing data
 - **Fixes:** speech model reloading, the keyboard jumping when it opens, and
   double-space eating short words

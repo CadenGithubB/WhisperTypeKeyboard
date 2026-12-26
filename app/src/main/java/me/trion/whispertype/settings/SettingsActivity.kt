@@ -170,6 +170,19 @@ class SettingsActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, checked -> prefs.autofillSuggestions = checked }
         }
         val clipboardValues = Prefs.CLIPBOARD_OPTIONS
+        fun clipboardStore() = me.trion.whispertype.ime.ClipboardStore(java.io.File(filesDir, "clipboard.json"))
+        val clipboardDays = findViewById<android.widget.EditText>(R.id.clipboard_days).apply {
+            setText(prefs.clipboardDays.toString())
+            visibility = if (prefs.clipboardHistory == Prefs.CLIPBOARD_DAYS) android.view.View.VISIBLE else android.view.View.GONE
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    // Saved as typed; out-of-range values are clamped when read.
+                    s?.toString()?.toIntOrNull()?.let { prefs.clipboardDays = it }
+                }
+            })
+        }
         findViewById<Spinner>(R.id.clipboard_history).apply {
             adapter = ArrayAdapter(
                 this@SettingsActivity,
@@ -180,6 +193,8 @@ class SettingsActivity : AppCompatActivity() {
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
                     val value = clipboardValues[position]
+                    clipboardDays.visibility =
+                        if (value == Prefs.CLIPBOARD_DAYS) android.view.View.VISIBLE else android.view.View.GONE
                     if (value == prefs.clipboardHistory) return
                     prefs.clipboardHistory = value
                     // Turning history off also deletes what was kept.
@@ -188,6 +203,10 @@ class SettingsActivity : AppCompatActivity() {
 
                 override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             }
+        }
+        clipboardDays.setOnFocusChangeListener { v, hasFocus ->
+            // Show the value actually used once the user leaves the field.
+            if (!hasFocus) (v as android.widget.EditText).setText(prefs.clipboardDays.toString())
         }
         findViewById<Button>(R.id.btn_clear_learned).setOnClickListener {
             confirm(R.string.confirm_clear_learned) {
@@ -211,6 +230,14 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_sentence_caps).apply {
             isChecked = prefs.sentenceCaps
             setOnCheckedChangeListener { _, checked -> prefs.sentenceCaps = checked }
+        }
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_swipe_typing).apply {
+            isChecked = prefs.swipeTyping
+            setOnCheckedChangeListener { _, checked -> prefs.swipeTyping = checked }
+        }
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_block_offensive).apply {
+            isChecked = prefs.blockOffensive
+            setOnCheckedChangeListener { _, checked -> prefs.blockOffensive = checked }
         }
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_enter_new_line).apply {
             isChecked = prefs.enterNewLine

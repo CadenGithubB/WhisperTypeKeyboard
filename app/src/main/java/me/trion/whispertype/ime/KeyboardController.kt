@@ -72,6 +72,15 @@ class KeyboardController(
     private val recorder = AudioRecorder()
     private val limiter = RecordingLimiter()
     private val mainHandler = Handler(Looper.getMainLooper())
+    /** Swipe words are decoded here, off the main thread, one at a time (the decoder reuses buffers). */
+    private val swipeWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread({
+            // The user is waiting for the word: keep this off the slow cores.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            r.run()
+        }, "WhisperType-Swipe").apply { isDaemon = true }
+    }
+
     /** Suggestions refresh after the keystroke's own work, once per burst of keys. */
     private val suggestionsTask = Runnable { refreshSuggestionsNow() }
     /**
@@ -126,6 +135,12 @@ class KeyboardController(
     private var activePopup: PopupWindow? = null
     private var activeRecording: RecordingSession? = null
     private var liveSession: LiveTranscriber? = null
+    /**
+     * The session whose text may still reach the field: the running one, or the
+     * one finishing after stop. Cleared on cancel (field left, keyboard hidden),
+     * so text decoded or posted late is dropped instead of typed elsewhere.
+     */
+    private var liveTextOwner: LiveTranscriber? = null
     /** Leading space / case context for the live phrase being composed, fixed when it starts. */
     private var livePhraseStart: String? = null
     private var liveError: String? = null
@@ -175,7 +190,7 @@ class KeyboardController(
 
     private var heldSpace: HeldSpace? = null
 
-    /** A finished swipe whose word is being decoded on [suggestWorker]. */
+    /** A finished swipe whose word is being decoded on [swipeWorker]. */
     private class PendingSwipe(val result: java.util.concurrent.Future<List<String>>, val uppercase: Boolean)
 
     private var pendingSwipe: PendingSwipe? = null
@@ -186,7 +201,15 @@ class KeyboardController(
      * a space.
      */
     private var lastSwipeWord: String? = null
+        set(value) {
+            field = value
+            swipeCursor = -1
+            if (value == null) swipeAlternatives = emptyList()
+        }
     private var swipeAlternatives: List<String> = emptyList()
+
+    /** Cursor position right after [lastSwipeWord]; -1 until the editor reports it. */
+    private var swipeCursor = -1
 
     /** Characters the last letter key press committed (the letter plus any automatic space). */
     private var lastCharCommitLength = 0
@@ -206,7 +229,7 @@ class KeyboardController(
 
     init {
         // Load the word list and build the swipe index off the main thread, before the first swipe.
-        if (prefs.swipeTyping) suggestWorker.execute { runCatching { swipeDecoder() } }
+        if (prefs.swipeTyping) swipeWorker.execute { runCatching { swipeDecoder() } }
         hideBtn.setOnClickListener {
             performHaptic()
             hideKeyboard()
@@ -245,10 +268,13 @@ class KeyboardController(
 
     fun onStartInput() {
         autoCapCancelled = false
-        // A field can turn into a password field in place (restartInput): never
-        // keep dictating into one.
-        if (isListening && TypingRules.isPasswordField(editorInfoProvider()?.inputType ?: 0)) {
-            cancelCurrentRecording()
+        lastSwipeWord = null
+        // A field can turn into a password field in place (restartInput): stop
+        // listening. What was said so far is transcribed and, since the field
+        // changed, copied to the clipboard instead of typed.
+        // Live dictation keeps what it already typed and stops at once.
+        if (isListening && isPasswordField()) {
+            if (liveTextOwner != null) cancelCurrentRecording() else stopAndTranscribe()
         }
         if (!isListening && !isTranscribing) {
             refreshReadyStatus()
@@ -266,7 +292,11 @@ class KeyboardController(
         dropSwipe()
         lastSwipeWord = null
         settleSpace()
-        if (isListening) cancelCurrentRecording()
+        // Leaving the field stops listening but keeps what was said. A recording
+        // is transcribed: typed if the user comes back to the same field,
+        // otherwise copied. Live dictation keeps the words already shown, and
+        // anything still being decoded is dropped so it can't land in another field.
+        if (liveTextOwner != null) cancelCurrentRecording() else if (isListening) stopAndTranscribe()
         // Chips belong to the field that was just left.
         showAutofillChips(emptyList())
         activePopup?.dismiss()
@@ -284,6 +314,7 @@ class KeyboardController(
     private fun currentSplit(): Boolean = KeyboardMetrics.isWide(context) && prefs.splitKeyboard
 
     fun destroy() {
+        swipeWorker.shutdownNow()
         deleteJob?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacks(suggestionsTask)
         mainHandler.removeCallbacks(releaseIdleModel)
@@ -299,8 +330,19 @@ class KeyboardController(
     }
 
     /** The cursor moved; auto capitalization depends on the text before it. */
-    fun onSelectionChanged() {
-        refreshKeyLabels()
+    /** [refreshLabels]: false while the text at the new cursor is still being read; [onTextLoaded] follows. */
+    fun onSelectionChanged(selStart: Int, selEnd: Int, refreshLabels: Boolean = true) {
+        if (lastSwipeWord != null) {
+            if (swipeCursor == -1) {
+                // Waiting for the editor to report the cursor after the word. A swap
+                // deletes and then types, so an update in between is skipped.
+                if (selStart == selEnd && swipedWordBeforeCursor()) swipeCursor = selStart
+            } else if (selStart != selEnd || selStart != swipeCursor) {
+                // The cursor moved away from the swiped word.
+                lastSwipeWord = null
+            }
+        }
+        if (refreshLabels) refreshKeyLabels()
     }
 
     /** The text before the cursor turned out to be something else than what the keys typed. */
@@ -314,10 +356,11 @@ class KeyboardController(
     }
 
     /**
-     * Private: incognito, a field that opts out of personalized learning
-     * (e.g. a browser's private tab), or any password field.
+     * Identity of the focused field: dictation results are only typed into the
+     * field they were spoken for. Best effort: two inputs on one web page can
+     * share a view id and look the same. Nothing is lost when this is wrong,
+     * because a changed field gets the text on the clipboard instead.
      */
-    /** Identity of the focused field: dictation results are only typed into the field they were spoken for. */
     private fun currentFieldKey(): String? = editorInfoProvider()?.let {
         "${it.packageName}|${it.fieldId}|${it.fieldName}|${it.inputType}"
     }
@@ -325,17 +368,55 @@ class KeyboardController(
     /** The field a dictation was started in; null when none is running. */
     private var dictationField: String? = null
 
+    /** The dictation was started in a private field: its clip is marked sensitive. */
+    private var dictationPrivate = false
+
     /**
      * True when the user has moved to another field (or app) since the
      * dictation started: its text must not be typed there.
      */
     private fun dictationFieldChanged(): Boolean {
         val target = dictationField ?: return false
-        if (currentFieldKey() == target) return false
-        setStatus(context.getString(R.string.status_dictation_dropped), warning = false, showStatus = true)
-        return true
+        return currentFieldKey() != target
     }
 
+    /**
+     * The dictation can't be typed where it was spoken: copy it to the clipboard
+     * so it isn't lost, and say so. A dictation from a private field (incognito,
+     * password, no personalized learning) is marked sensitive, which keeps it
+     * out of the keyboard's clipboard history and hides it in the system preview.
+     */
+    private fun keepDictation(text: String) {
+        val copied = try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = android.content.ClipData.newPlainText(
+                context.getString(R.string.clip_label_dictation),
+                text,
+            )
+            if (dictationPrivate) {
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+            }
+            cm.setPrimaryClip(clip)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        setStatus(
+            context.getString(if (copied) R.string.status_dictation_copied else R.string.status_dictation_not_copied),
+            warning = !copied,
+            showStatus = true,
+        )
+    }
+
+    private fun isPasswordField(): Boolean =
+        TypingRules.isPasswordField(editorInfoProvider()?.inputType ?: 0)
+
+    /**
+     * Private: incognito, a field that opts out of personalized learning
+     * (e.g. a browser's private tab), or any password field.
+     */
     private fun isPrivate(): Boolean {
         if (prefs.incognito) return true
         val info = editorInfoProvider() ?: return false
@@ -858,7 +939,7 @@ class KeyboardController(
         // Learn the word the punctuation ends before committing it; afterwards
         // the text before the cursor ends in the punctuation and no word is found.
         // An apostrophe continues the word ("don't"), so it does not end one.
-        if (text.any { !it.isLetter() && it != '\'' && it != '\u2019' }) learnCurrentWord()
+        if (text.any { !it.isLetter() && !TypingRules.isApostrophe(it) }) learnCurrentWord()
         inputConnectionProvider()?.commitText(text, 1)
         refreshSuggestions()
     }
@@ -878,8 +959,8 @@ class KeyboardController(
             lastSpaceAt = 0L
             heldSpace = HeldSpace(". ", replaced = " ", word = null)
         } else {
-            val word = currentWord(before).takeIf { it.length >= 2 && mayLearn() }
-            if (TypingRules.shouldCapitalizeLoneI(before, fieldVariation())) {
+            val word = TypingRules.wordToLearn(before).takeIf { it.length >= 2 && mayLearn() }
+            if (TypingRules.shouldCapitalizeLoneI(before, fieldVariation(), prefs.sentenceCaps)) {
                 // "i" on its own is the pronoun: "i " becomes "I ".
                 ic.beginBatchEdit()
                 ic.deleteSurroundingText(1, 0)
@@ -1029,7 +1110,7 @@ class KeyboardController(
         val geometry = keyGeometry() ?: return true
         val learned = unigramStore.snapshot()
         val allowOffensive = !prefs.blockOffensive
-        if (suggestWorker.isShutdown) return true
+        if (swipeWorker.isShutdown) return true
         // Decode off the main thread so a long word never stalls a frame; the
         // word is typed when ready, or as soon as the next key needs it.
         val task = java.util.concurrent.FutureTask {
@@ -1041,7 +1122,7 @@ class KeyboardController(
         }
         val pending = PendingSwipe(task, s.uppercase)
         pendingSwipe = pending
-        suggestWorker.execute {
+        swipeWorker.execute {
             task.run()
             mainHandler.post { if (pendingSwipe === pending) finishPendingSwipe() }
         }
@@ -1350,6 +1431,7 @@ class KeyboardController(
             val swiped = lastSwipeWord
             lastSwipeWord = null
             if (swiped != null && swipedWordBeforeCursor(swiped)) {
+                // Backspace right after a swipe deletes the whole word.
                 ic.deleteSurroundingText(swiped.length, 0)
                 return
             }
@@ -1417,21 +1499,25 @@ class KeyboardController(
         }
         isListening = true
         dictationField = currentFieldKey()
+        dictationPrivate = isPrivate()
         micButton.isSelected = true
         setStatus(context.getString(R.string.status_listening), warning = false, showStatus = true)
         performHaptic()
     }
 
-    /** iOS-style dictation: words appear (underlined) while speaking and lock in at pauses. */
+    /** Live dictation: words appear (underlined) while speaking and lock in at pauses. */
     private fun startLive() {
         // The model (~650 MB) loads on the first mic press and stays warm for a
         // while after the last dictation; audio is held while it loads.
         mainHandler.removeCallbacks(releaseIdleModel)
         val loading = asr.loadedStreamingEngine() == null
         liveLoading = loading
-        val session = LiveTranscriber(
+        lateinit var session: LiveTranscriber
+        session = LiveTranscriber(
             asr = asr,
-            onText = { text, final -> mainHandler.post { onLiveText(text, final) } },
+            onText = { text, final ->
+                mainHandler.post { if (liveTextOwner === session) onLiveText(text, final) }
+            },
             onReady = {
                 mainHandler.post {
                     liveLoading = false
@@ -1440,6 +1526,7 @@ class KeyboardController(
             },
             onError = { message ->
                 mainHandler.post {
+                    if (liveTextOwner !== session) return@post
                     liveError = message
                     setStatus(message, warning = false, showStatus = true)
                     if (isListening) stopAndTranscribe()
@@ -1447,6 +1534,13 @@ class KeyboardController(
             },
             onFinished = {
                 mainHandler.post {
+                    if (liveTextOwner !== session) return@post
+                    liveTextOwner = null
+                    dictationField = null
+                    // After an error the last phrase isn't flushed: keep what is shown
+                    // instead of leaving it composing, where the next key would replace it.
+                    finishLivePhrase()
+                    liveLoading = false
                     if (liveSession != null) return@post
                     isTranscribing = false
                     scheduleModelRelease()
@@ -1457,6 +1551,8 @@ class KeyboardController(
             },
         )
         liveSession = session
+        liveTextOwner = session
+        dictationField = currentFieldKey()
         livePhraseStart = null
         liveError = null
         recorder.onSegmentFile = null
@@ -1471,11 +1567,11 @@ class KeyboardController(
             recorder.onPcm = null
             session.cancel()
             liveSession = null
+            liveTextOwner = null
             setStatus(context.getString(R.string.error_mic_permission), warning = false, showStatus = true)
             return
         }
         isListening = true
-        dictationField = currentFieldKey()
         micButton.isSelected = true
         setStatus(
             context.getString(if (loading) R.string.status_loading_voice_model else R.string.status_listening),
@@ -1490,12 +1586,20 @@ class KeyboardController(
         mainHandler.postDelayed(releaseIdleModel, IDLE_MODEL_RELEASE_MS)
     }
 
+    /** Locks in a phrase that is still composing (underlined), keeping its text. */
+    private fun finishLivePhrase() {
+        if (livePhraseStart != null) inputConnectionProvider()?.finishComposingText()
+        livePhraseStart = null
+    }
+
     /** Shows the live phrase as composing text; a final phrase is committed. */
     private fun onLiveText(text: String, final: Boolean) {
+        // Moving to another input on the same web page can restart input without
+        // finishing it: stop, so words spoken for one field are not typed in the next.
         if (dictationFieldChanged()) {
-            livePhraseStart = null
-            // Shown again when the live session finishes, instead of "Ready".
-            liveError = context.getString(R.string.status_dictation_dropped)
+            dictationField = null
+            cancelCurrentRecording()
+            refreshReadyStatus()
             return
         }
         val ic = inputConnectionProvider() ?: return
@@ -1566,7 +1670,7 @@ class KeyboardController(
                 isTranscribing = false
                 when {
                     text.isNotEmpty() -> {
-                        // Dropped (field changed): keep the notice instead of "Ready".
+                        // Copied instead of typed (field changed): keep that notice instead of "Ready".
                         if (!commitDictation(text)) return@withContext
                         if (failure != null) {
                             setStatus(
@@ -1597,24 +1701,30 @@ class KeyboardController(
         if (liveSession != null) scheduleModelRelease()
         liveSession?.cancel()
         liveSession = null
+        liveTextOwner = null
+        liveLoading = false
         // Keep whatever was already shown rather than deleting it.
-        if (livePhraseStart != null) inputConnectionProvider()?.finishComposingText()
-        livePhraseStart = null
+        finishLivePhrase()
         activeRecording?.cancel()
         activeRecording = null
         transcribeJob?.cancel()
         transcribeJob = null
     }
 
-    /** Types the transcript into the dictation's field; false when it was dropped. */
+    /**
+     * Types the transcript into the dictation's field. Returns false when the
+     * field changed (or there is none) and the text went to the clipboard.
+     */
     private fun commitDictation(text: String): Boolean {
-        if (dictationFieldChanged()) {
-            dictationField = null
-            return false
-        }
-        val ic = inputConnectionProvider() ?: return true
         var out = text.trim()
         if (out.isEmpty()) return true
+        val ic = inputConnectionProvider()
+        if (ic == null || dictationFieldChanged()) {
+            dictationField = null
+            keepDictation(out)
+            return false
+        }
+        dictationField = null
 
         val textBefore = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         if (prefs.sentenceCaps) {
@@ -1852,7 +1962,9 @@ class KeyboardController(
     private fun learnCurrentWord() {
         if (!mayLearn()) return
         val before = inputConnectionProvider()?.getTextBeforeCursor(CURRENT_WORD_CONTEXT_LENGTH, 0)?.toString().orEmpty()
-        val word = currentWord(before)
+        // Inner apostrophes belong to the word, so "don't" is never learned as "don"
+        // (UnigramStore skips words with an apostrophe); a trailing one ("dogs'") is dropped.
+        val word = TypingRules.wordToLearn(before)
         if (word.length >= 2) unigramStore.learn(word)
     }
 

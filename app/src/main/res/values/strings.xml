@@ -91,6 +91,7 @@
     <string name="pref_split">Split keyboard on wide screens</string>
     <string name="pref_haptic_level">Vibration strength: %1$s</string>
     <string-array name="haptic_levels">
+        <item>Off (original vibration)</item>
         <item>Light</item>
         <item>Soft</item>
         <item>Medium</item>
@@ -100,8 +101,7 @@
     <string name="pref_clipboard_history">Clipboard history</string>
     <string-array name="clipboard_history_options">
         <item>Off</item>
-        <item>Keep 1 hour</item>
-        <item>Keep 1 day</item>
+        <item>Keep for a number of days</item>
         <item>Keep until cleared</item>
     </string-array>
     <string name="btn_clear_learned">Clear learned words</string>
@@ -110,7 +110,10 @@
     <string name="confirm_clear_clipboard">Delete the keyboard\'s clipboard history?</string>
     <string name="cleared_learned">Learned words cleared</string>
     <string name="cleared_clipboard">Clipboard history cleared</string>
-    <string name="status_dictation_dropped">Dictation not typed: you switched to another field</string>
+    <string name="status_dictation_copied">Dictation copied: you switched fields. Paste it where you want it.</string>
+    <string name="status_dictation_not_copied">Dictation not typed: you switched fields, and it couldn\'t be copied</string>
+    <string name="clip_label_dictation">Dictation</string>
+    <string name="pref_clipboard_days">Days to keep (1 to 365)</string>
     <string name="pref_autofill">Password manager suggestions</string>
     <string name="pref_swipe_typing">Swipe typing</string>
     <string name="pref_block_offensive">Block offensive words</string>
