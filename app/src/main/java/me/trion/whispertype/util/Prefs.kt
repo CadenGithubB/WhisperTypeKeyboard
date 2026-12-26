@@ -44,20 +44,21 @@ class Prefs(context: Context) {
     }
 
     /**
-     * Clipboard history: [CLIPBOARD_OFF], [CLIPBOARD_DAYS] (kept for
-     * [clipboardDays]) or [CLIPBOARD_FOREVER]. Defaults to keeping items until
-     * cleared, as before this setting existed, so nobody's history disappears
-     * after an update.
+     * Clipboard history: [CLIPBOARD_OFF], [CLIPBOARD_HOUR], [CLIPBOARD_DAYS]
+     * (kept for [clipboardDays]) or [CLIPBOARD_FOREVER]. This fork defaults to
+     * an hour, so a copied code or password does not stay around; upstream
+     * keeps items until cleared.
      */
     var clipboardHistory: String
-        get() = prefs.getString(KEY_CLIPBOARD_HISTORY, CLIPBOARD_FOREVER)
-            ?.takeIf { it in CLIPBOARD_OPTIONS } ?: CLIPBOARD_FOREVER
+        get() = savedClipboardHistory(prefs.getString(KEY_CLIPBOARD_HISTORY, null))
         set(value) = prefs.edit().putString(KEY_CLIPBOARD_HISTORY, value).apply()
 
     /** Days to keep clipboard items when [clipboardHistory] is [CLIPBOARD_DAYS]. */
     var clipboardDays: Int
-        get() = prefs.getInt(KEY_CLIPBOARD_DAYS, DEFAULT_CLIPBOARD_DAYS)
-            .coerceIn(MIN_CLIPBOARD_DAYS, MAX_CLIPBOARD_DAYS)
+        get() = prefs.getInt(
+            KEY_CLIPBOARD_DAYS,
+            if (prefs.getString(KEY_CLIPBOARD_HISTORY, null) == CLIPBOARD_ONE_DAY) 1 else DEFAULT_CLIPBOARD_DAYS,
+        ).coerceIn(MIN_CLIPBOARD_DAYS, MAX_CLIPBOARD_DAYS)
         set(value) = prefs.edit()
             .putInt(KEY_CLIPBOARD_DAYS, value.coerceIn(MIN_CLIPBOARD_DAYS, MAX_CLIPBOARD_DAYS))
             .apply()
@@ -175,10 +176,13 @@ class Prefs(context: Context) {
         const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
         const val KEY_CLIPBOARD_DAYS = "clipboard_days"
         const val CLIPBOARD_OFF = "off"
+        const val CLIPBOARD_HOUR = "1h"
+        /** "Keep 1 day" in fork versions before 1.7.1.1; only read, as [CLIPBOARD_DAYS] with one day. */
+        const val CLIPBOARD_ONE_DAY = "1d"
         const val CLIPBOARD_DAYS = "days"
         const val CLIPBOARD_FOREVER = "forever"
         /** In the order the settings spinner shows them. */
-        val CLIPBOARD_OPTIONS = listOf(CLIPBOARD_OFF, CLIPBOARD_DAYS, CLIPBOARD_FOREVER)
+        val CLIPBOARD_OPTIONS = listOf(CLIPBOARD_OFF, CLIPBOARD_HOUR, CLIPBOARD_DAYS, CLIPBOARD_FOREVER)
         const val DEFAULT_CLIPBOARD_DAYS = 7
         const val MIN_CLIPBOARD_DAYS = 1
         const val MAX_CLIPBOARD_DAYS = 365
@@ -203,9 +207,17 @@ internal fun resolveLanguage(policy: LanguagePolicy, saved: String?, legacy: Str
     return policy.defaultCode
 }
 
+/** The clipboard history choice for the [saved] value; an hour when there is none or it is unknown. */
+internal fun savedClipboardHistory(saved: String?): String = when (saved) {
+    in Prefs.CLIPBOARD_OPTIONS -> saved!!
+    Prefs.CLIPBOARD_ONE_DAY -> Prefs.CLIPBOARD_DAYS
+    else -> Prefs.CLIPBOARD_HOUR
+}
+
 /** Clipboard retention as a max age; null = until cleared, 0 = history off. */
 internal fun clipboardMaxAgeMs(history: String, days: Int): Long? = when (history) {
     Prefs.CLIPBOARD_OFF -> 0L
+    Prefs.CLIPBOARD_HOUR -> 3_600_000L
     Prefs.CLIPBOARD_DAYS ->
         days.coerceIn(Prefs.MIN_CLIPBOARD_DAYS, Prefs.MAX_CLIPBOARD_DAYS) * 24L * 3_600_000L
     else -> null

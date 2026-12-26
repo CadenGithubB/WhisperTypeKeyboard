@@ -101,6 +101,7 @@
     <string name="pref_clipboard_history">Clipboard history</string>
     <string-array name="clipboard_history_options">
         <item>Off</item>
+        <item>Keep 1 hour</item>
         <item>Keep for a number of days</item>
         <item>Keep until cleared</item>
     </string-array>

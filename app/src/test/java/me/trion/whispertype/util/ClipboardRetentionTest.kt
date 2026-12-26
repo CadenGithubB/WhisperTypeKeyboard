@@ -24,7 +24,19 @@ class ClipboardRetentionTest {
     }
 
     @Test
-    fun `an unknown saved value keeps items until cleared`() {
-        assertNull(clipboardMaxAgeMs("1h", 7))
+    fun `an hour is an hour`() {
+        assertEquals(3_600_000L, clipboardMaxAgeMs(Prefs.CLIPBOARD_HOUR, 7))
+    }
+
+    @Test
+    fun `history is kept for an hour unless another choice was saved`() {
+        assertEquals(Prefs.CLIPBOARD_HOUR, savedClipboardHistory(null))
+        assertEquals(Prefs.CLIPBOARD_HOUR, savedClipboardHistory("unknown"))
+        Prefs.CLIPBOARD_OPTIONS.forEach { assertEquals(it, savedClipboardHistory(it)) }
+    }
+
+    @Test
+    fun `keep 1 day from older fork versions still means days`() {
+        assertEquals(Prefs.CLIPBOARD_DAYS, savedClipboardHistory(Prefs.CLIPBOARD_ONE_DAY))
     }
 }
