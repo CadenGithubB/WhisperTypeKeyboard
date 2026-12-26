@@ -35,6 +35,9 @@ class WhisperKeyboardService : InputMethodService() {
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
     private var controller: KeyboardController? = null
+
+    /** The keyboard's own copy of the text before the cursor; reads are answered from it. */
+    private val editorText = EditorTextTracker { controller?.onTextLoaded() }
     private var prefs: Prefs? = null
     private var clipboard: ClipboardManager? = null
     private lateinit var clipboardStore: ClipboardStore
@@ -168,7 +171,7 @@ class WhisperKeyboardService : InputMethodService() {
             context = themed,
             root = root,
             scope = serviceScope,
-            inputConnectionProvider = { currentInputConnection },
+            inputConnectionProvider = { editorText.connection(currentInputConnection) },
             editorInfoProvider = { currentInputEditorInfo },
             performHaptic = { haptic() },
             requestMicPermission = { hasMicPermission() },
@@ -253,6 +256,16 @@ class WhisperKeyboardService : InputMethodService() {
         hideSystemImeBar()
     }
 
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        editorText.onStartInput(attribute, currentInputConnection)
+    }
+
+    override fun onFinishInput() {
+        editorText.onFinishInput()
+        super.onFinishInput()
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         // The theme setting or the system dark mode changed since the view was drawn.
         if (builtNight != null && builtNight != wantsNight()) {
@@ -273,7 +286,8 @@ class WhisperKeyboardService : InputMethodService() {
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        controller?.onSelectionChanged()
+        // A cursor the user moved: the labels follow once the text there is read.
+        if (editorText.onSelectionChanged(newSelStart, newSelEnd)) controller?.onSelectionChanged()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -285,6 +299,7 @@ class WhisperKeyboardService : InputMethodService() {
         clipboard?.removePrimaryClipChangedListener(clipListener)
         controller?.destroy()
         controller = null
+        editorText.destroy()
         serviceScope.cancel()
         super.onDestroy()
     }
